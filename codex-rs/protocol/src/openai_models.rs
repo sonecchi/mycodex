@@ -308,10 +308,14 @@ impl ModelInfo {
     }
 
     pub fn auto_compact_token_limit(&self) -> Option<i64> {
+        let config_limit = match self.auto_compact_token_limit {
+            Some(limit) if limit <= 0 => return None,
+            Some(limit) => Some(limit),
+            None => None,
+        };
         let context_limit = self
             .resolved_context_window()
             .map(|context_window| (context_window * 9) / 10);
-        let config_limit = self.auto_compact_token_limit;
         if let Some(context_limit) = context_limit {
             return Some(
                 config_limit.map_or(context_limit, |limit| std::cmp::min(limit, context_limit)),
@@ -809,6 +813,36 @@ mod tests {
 
         assert_eq!(model.resolved_context_window(), Some(400_000));
         assert_eq!(model.auto_compact_token_limit(), Some(360_000));
+    }
+
+    #[test]
+    fn auto_compact_token_limit_defaults_and_clamps_to_context_window() {
+        let mut model = test_model(/*spec*/ None);
+        model.context_window = Some(1_000);
+
+        assert_eq!(model.auto_compact_token_limit(), Some(900));
+
+        model.auto_compact_token_limit = Some(800);
+        assert_eq!(model.auto_compact_token_limit(), Some(800));
+
+        model.auto_compact_token_limit = Some(950);
+        assert_eq!(model.auto_compact_token_limit(), Some(900));
+    }
+
+    #[test]
+    fn auto_compact_token_limit_returns_none_when_disabled() {
+        let mut model = test_model(/*spec*/ None);
+        model.context_window = Some(1_000);
+
+        model.auto_compact_token_limit = Some(0);
+        assert_eq!(model.auto_compact_token_limit(), None);
+
+        model.auto_compact_token_limit = Some(-1);
+        assert_eq!(model.auto_compact_token_limit(), None);
+
+        model.context_window = None;
+        model.auto_compact_token_limit = Some(0);
+        assert_eq!(model.auto_compact_token_limit(), None);
     }
 
     #[test]

@@ -58,6 +58,7 @@ use codex_protocol::models::ManagedFileSystemPermissions;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::models::WebSearchAction;
 use codex_protocol::models::local_image_label_text;
+use codex_protocol::num_format::format_with_separators;
 use codex_protocol::openai_models::ReasoningEffort as ReasoningEffortConfig;
 use codex_protocol::plan_tool::PlanItemArg;
 use codex_protocol::plan_tool::StepStatus;
@@ -72,6 +73,7 @@ use codex_protocol::request_user_input::RequestUserInputQuestion;
 use codex_protocol::user_input::TextElement;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_cli::format_env_display;
+use codex_utils_sandbox_summary::summarize_sandbox_policy;
 use image::DynamicImage;
 use image::ImageReader;
 use ratatui::prelude::*;
@@ -1244,6 +1246,7 @@ pub(crate) fn new_session_info(
         permission_profile,
         ..
     } = event;
+    let header_details = SessionHeaderDetails::from_config(config);
     // Header box rendered as history (so it appears at the very top)
     let header = SessionHeaderHistoryCell::new(
         model.clone(),
@@ -1251,6 +1254,7 @@ pub(crate) fn new_session_info(
         show_fast_status,
         config.cwd.to_path_buf(),
         CODEX_CLI_VERSION,
+        header_details,
     )
     .with_yolo_mode(has_yolo_permissions(approval_policy, &permission_profile));
     let mut parts: Vec<Box<dyn HistoryCell>> = vec![Box::new(header)];
@@ -1333,6 +1337,41 @@ fn has_yolo_permissions(
         )
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct SessionHeaderDetails {
+    sandbox_policy: String,
+    network_access_enabled: bool,
+    approval_policy: String,
+    summary: String,
+    project_doc_max_bytes: usize,
+    model_auto_compact_token_limit: Option<i64>,
+}
+
+impl SessionHeaderDetails {
+    pub(crate) fn from_config(config: &Config) -> Self {
+        let sandbox_policy = summarize_sandbox_policy(
+            &config
+                .permissions
+                .legacy_sandbox_policy(config.cwd.as_path()),
+        );
+        let network_access_enabled = config.permissions.network_sandbox_policy().is_enabled();
+        let approval_policy = config.permissions.approval_policy.value().to_string();
+        let summary = config
+            .model_reasoning_summary
+            .unwrap_or_default()
+            .to_string();
+
+        Self {
+            sandbox_policy,
+            network_access_enabled,
+            approval_policy,
+            summary,
+            project_doc_max_bytes: config.project_doc_max_bytes,
+            model_auto_compact_token_limit: config.model_auto_compact_token_limit,
+        }
+    }
+}
+
 pub(crate) fn new_user_prompt(
     message: String,
     text_elements: Vec<TextElement>,
@@ -1356,6 +1395,7 @@ pub(crate) struct SessionHeaderHistoryCell {
     show_fast_status: bool,
     directory: PathBuf,
     yolo_mode: bool,
+    details: SessionHeaderDetails,
 }
 
 impl SessionHeaderHistoryCell {
@@ -1365,6 +1405,7 @@ impl SessionHeaderHistoryCell {
         show_fast_status: bool,
         directory: PathBuf,
         version: &'static str,
+        details: SessionHeaderDetails,
     ) -> Self {
         Self::new_with_style(
             model,
@@ -1373,6 +1414,7 @@ impl SessionHeaderHistoryCell {
             show_fast_status,
             directory,
             version,
+            details,
         )
     }
 
@@ -1383,6 +1425,7 @@ impl SessionHeaderHistoryCell {
         show_fast_status: bool,
         directory: PathBuf,
         version: &'static str,
+        details: SessionHeaderDetails,
     ) -> Self {
         Self {
             version,
@@ -1392,6 +1435,7 @@ impl SessionHeaderHistoryCell {
             show_fast_status,
             directory,
             yolo_mode: false,
+            details,
         }
     }
 
@@ -1446,6 +1490,15 @@ impl HistoryCell for SessionHeaderHistoryCell {
         };
 
         let make_row = |spans: Vec<Span<'static>>| Line::from(spans);
+        let format_project_doc_max_bytes = |bytes: usize| {
+            let kb = bytes as f64 / 1024.0;
+            let rounded = kb.round();
+            if (kb - rounded).abs() < 0.05 {
+                format!("{bytes} ({} KB)", rounded as i64)
+            } else {
+                format!("{bytes} ({kb:.1} KB)")
+            }
+        };
 
         // Title line rendered inside the box: ">_ OpenAI Codex (vX)"
         let title_spans: Vec<Span<'static>> = vec![
@@ -1459,6 +1512,12 @@ impl HistoryCell for SessionHeaderHistoryCell {
         const CHANGE_MODEL_HINT_EXPLANATION: &str = " to change";
         const DIR_LABEL: &str = "directory:";
         const PERMISSIONS_LABEL: &str = "permissions:";
+        const SANDBOX_LABEL: &str = "sandbox:";
+        const NETWORK_LABEL: &str = "network:";
+        const APPROVAL_LABEL: &str = "approval:";
+        const SUMMARY_LABEL: &str = "summary:";
+        const PROJECT_DOC_MAX_BYTES_LABEL: &str = "project_doc_max_bytes:";
+        const AUTO_COMPACT_TOKEN_LIMIT_LABEL: &str = "model_auto_compact_token_limit:";
         let label_width = if self.yolo_mode {
             DIR_LABEL.len().max(PERMISSIONS_LABEL.len())
         } else {
@@ -1511,6 +1570,53 @@ impl HistoryCell for SessionHeaderHistoryCell {
                 "YOLO mode".magenta().bold(),
             ]));
         }
+
+        let sandbox_label = format!("{SANDBOX_LABEL:<label_width$}");
+        lines.push(make_row(vec![
+            Span::from(format!("{sandbox_label} ")).dim(),
+            self.details.sandbox_policy.clone().into(),
+        ]));
+
+        let network_label = format!("{NETWORK_LABEL:<label_width$}");
+        let network_value = if self.details.network_access_enabled {
+            "enabled".green()
+        } else {
+            "restricted".red()
+        };
+        lines.push(make_row(vec![
+            Span::from(format!("{network_label} ")).dim(),
+            network_value,
+        ]));
+
+        let approval_label = format!("{APPROVAL_LABEL:<label_width$}");
+        lines.push(make_row(vec![
+            Span::from(format!("{approval_label} ")).dim(),
+            self.details.approval_policy.clone().into(),
+        ]));
+
+        let summary_label = format!("{SUMMARY_LABEL:<label_width$}");
+        lines.push(make_row(vec![
+            Span::from(format!("{summary_label} ")).dim(),
+            self.details.summary.clone().into(),
+        ]));
+
+        let project_doc_max_bytes_label = format!("{PROJECT_DOC_MAX_BYTES_LABEL:<label_width$}");
+        lines.push(make_row(vec![
+            Span::from(format!("{project_doc_max_bytes_label} ")).dim(),
+            format_project_doc_max_bytes(self.details.project_doc_max_bytes).into(),
+        ]));
+
+        let auto_compact_token_limit_label =
+            format!("{AUTO_COMPACT_TOKEN_LIMIT_LABEL:<label_width$}");
+        let auto_compact_token_limit_value = match self.details.model_auto_compact_token_limit {
+            None => "<default>".dim(),
+            Some(limit) if limit <= 0 => "<disabled>".dim(),
+            Some(limit) => format_with_separators(limit).into(),
+        };
+        lines.push(make_row(vec![
+            Span::from(format!("{auto_compact_token_limit_label} ")).dim(),
+            auto_compact_token_limit_value,
+        ]));
 
         with_border(lines)
     }
@@ -4162,6 +4268,14 @@ mod tests {
             /*show_fast_status*/ true,
             std::env::temp_dir(),
             "test",
+            SessionHeaderDetails {
+                sandbox_policy: "workspace-write".to_string(),
+                network_access_enabled: false,
+                approval_policy: "on-request".to_string(),
+                summary: "auto".to_string(),
+                project_doc_max_bytes: 32 * 1024,
+                model_auto_compact_token_limit: None,
+            },
         );
 
         let lines = render_lines(&cell.display_lines(/*width*/ 80));
@@ -4182,6 +4296,14 @@ mod tests {
             /*show_fast_status*/ false,
             std::env::temp_dir(),
             "test",
+            SessionHeaderDetails {
+                sandbox_policy: "workspace-write".to_string(),
+                network_access_enabled: false,
+                approval_policy: "on-request".to_string(),
+                summary: "auto".to_string(),
+                project_doc_max_bytes: 32 * 1024,
+                model_auto_compact_token_limit: None,
+            },
         );
 
         let lines = render_lines(&cell.display_lines(/*width*/ 80));
@@ -4192,6 +4314,28 @@ mod tests {
 
         assert!(model_line.contains("gpt-4o high"));
         assert!(!model_line.contains("fast"));
+    }
+
+    #[test]
+    fn session_header_snapshot_with_custom_fields() {
+        let cell = SessionHeaderHistoryCell::new(
+            "gpt-5.2-codex".to_string(),
+            Some(ReasoningEffortConfig::High),
+            /*show_fast_status*/ false,
+            std::path::PathBuf::from("mycodex"),
+            "test",
+            SessionHeaderDetails {
+                sandbox_policy: "workspace-write".to_string(),
+                network_access_enabled: false,
+                approval_policy: "on-request".to_string(),
+                summary: "detailed".to_string(),
+                project_doc_max_bytes: 33_000,
+                model_auto_compact_token_limit: Some(0),
+            },
+        );
+
+        let rendered = render_lines(&cell.display_lines(/*width*/ 80)).join("\n");
+        insta::assert_snapshot!(rendered);
     }
 
     #[test]
@@ -4206,6 +4350,14 @@ mod tests {
             /*show_fast_status*/ false,
             test_path_buf("/tmp/project").abs().to_path_buf(),
             "test",
+            SessionHeaderDetails {
+                sandbox_policy: "danger-full-access".to_string(),
+                network_access_enabled: true,
+                approval_policy: "never".to_string(),
+                summary: "auto".to_string(),
+                project_doc_max_bytes: 32 * 1024,
+                model_auto_compact_token_limit: Some(0),
+            },
         )
         .with_yolo_mode(/*yolo_mode*/ true);
 

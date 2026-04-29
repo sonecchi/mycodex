@@ -11146,6 +11146,7 @@ impl ChatWidget {
                 /*show_fast_status*/ false,
                 config.cwd.to_path_buf(),
                 CODEX_CLI_VERSION,
+                history_cell::SessionHeaderDetails::from_config(config),
             )
             .with_yolo_mode(history_cell::is_yolo_mode(config)),
         )

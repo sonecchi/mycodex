@@ -2,10 +2,16 @@
 source: tui/src/history_cell.rs
 expression: rendered
 ---
-╭───────────────────────────────────────╮
-│ >_ OpenAI Codex (vtest)               │
-│                                       │
-│ model:       gpt-5   /model to change │
-│ directory:   /tmp/project             │
-│ permissions: YOLO mode                │
-╰───────────────────────────────────────╯
+╭────────────────────────────────────────────╮
+│ >_ OpenAI Codex (vtest)                    │
+│                                            │
+│ model:       gpt-5   /model to change      │
+│ directory:   /tmp/project                  │
+│ permissions: YOLO mode                     │
+│ sandbox:     danger-full-access            │
+│ network:     enabled                       │
+│ approval:    never                         │
+│ summary:     auto                          │
+│ project_doc_max_bytes: 32768 (32 KB)       │
+│ model_auto_compact_token_limit: <disabled> │
+╰────────────────────────────────────────────╯

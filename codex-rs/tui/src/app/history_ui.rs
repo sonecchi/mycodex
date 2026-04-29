@@ -31,6 +31,7 @@ impl App {
             ),
             self.config.cwd.to_path_buf(),
             version,
+            history_cell::SessionHeaderDetails::from_config(&self.config),
         )
         .with_yolo_mode(history_cell::is_yolo_mode(&self.config))
         .display_lines(width)
